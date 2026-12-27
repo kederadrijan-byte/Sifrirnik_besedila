@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="sl">
+<head>
+<meta charset="utf-8">
+<title>Šifrirnik</title>
+<link rel="stylesheet" href="https://pyscript.net/releases/2024.1.1/core.css">
+<script type="module" src="https://pyscript.net/releases/2024.1.1/core.js"></script>
+<py-config>
+packages = ["cryptography"]
+</py-config>
+<style>
+body { max-width: 650px; margin: auto; padding: 15px; font-family: Arial; }
+.okvir { border: 1px solid gray; border-radius: 8px; padding: 15px; margin: 15px 0; }
+textarea, input, select { width: 95%; margin: 5px 0 10px 0; }
+</style>
+</head>
+<body>
+
+<h1>Šifrirnik</h1>
+
+<div class="okvir">
+  <p><b>Komu je stran namenjena:</b> vsem, ki se želijo naučiti, kako deluje šifriranje besedila. Stran je izobraževalna in ni namenjena zaščiti resnih podatkov.</p>
+  <p><b>Kdo in kdaj jo je pripravil:</b> Adrijan, december 2026, za zaključno nalogo.</p>
+  <p><b>Navodilo:</b></p>
+  <ol>
+    <li>Iz roletke izberi vrsto šifriranja. Pod njo se izpiše opis.</li>
+    <li>Vpiši besedilo in geslo, pomik ali ključ, če ga polje zahteva.</li>
+    <li>Pritisni Šifriraj. Rezultat se izpiše spodaj.</li>
+    <li>Za dešifriranje prekopiraj rezultat v polje Besedilo in pritisni Dešifriraj.</li>
+  </ol>
+  <p>Ključi za RSA, podpis in TLS veljajo samo, dokler je stran odprta. Po osvežitvi strani starih sporočil ni več mogoče dešifrirati.</p>
+</div>
+
+<div class="okvir">
+  <p><b>Vrsta šifriranja:</b></p>
+  <select id="vrsta" py-change="spremeniVrsto">
+    <option value="aes">Simetrično (blokovno): AES-GCM</option>
+    <option value="chacha">Simetrično (tokovno): ChaCha20-Poly1305</option>
+    <option value="rsa">Nesimetrično (šifriranje): RSA-OAEP</option>
+    <option value="ed25519">Nesimetrično (digitalni podpis): Ed25519</option>
+    <option value="tls">Hibridno: TLS 1.3 (X25519 + AES-GCM)</option>
+    <option value="cezar">Zgodovinsko: Cezarjeva šifra</option>
+    <option value="vigener">Zgodovinsko: Vigenèrova šifra</option>
+  </select>
+
+  <p id="opis">AES je blokovna šifra. Besedilo šifrira v blokih po 128 bitov. Za šifriranje in dešifriranje uporabljaš isto geslo. Uporablja se v HTTPS, diskih, bazah podatkov in Wi-Fi.</p>
+
+  <p><b>Besedilo:</b></p>
+  <textarea id="vhod" rows="4">hello world</textarea>
+
+  <div id="poljeGeslo">
+    <p><b>Geslo:</b></p>
+    <input type="text" id="geslo" value="tajno geslo">
+  </div>
+  <div id="poljePomik" hidden>
+    <p><b>Pomik:</b></p>
+    <input type="number" id="pomik" value="3">
+  </div>
+  <div id="poljeKljuc" hidden>
+    <p><b>Ključ (beseda):</b></p>
+    <input type="text" id="kljuc" value="key">
+  </div>
+  <div id="poljePodpis" hidden>
+    <p><b>Podpis (za preverjanje):</b></p>
+    <textarea id="podpis" rows="2"></textarea>
+  </div>
+
+  <button id="gumbSifriraj" py-click="sifriraj">Šifriraj</button>
+  <button id="gumbDesifriraj" py-click="desifriraj">Dešifriraj</button>
+
+  <p><b>Rezultat:</b></p>
+  <textarea id="izhod" rows="4"></textarea>
+</div>
+
+<script type="py">
+import base64
+import hashlib
+import os
+from pyscript import document
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.asymmetric import padding
+from cryptography.hazmat.primitives.asymmetric import ed25519
+from cryptography.hazmat.primitives.asymmetric import x25519
+
+abeceda = "abcdefghijklmnopqrstuvwxyz"
+polja = ["poljeGeslo", "poljePomik", "poljeKljuc", "poljePodpis"]
+
+rsaZasebni = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+podpisZasebni = ed25519.Ed25519PrivateKey.generate()
+tlsZasebni = x25519.X25519PrivateKey.generate()
+oblikaRsa = padding.OAEP(mgf=padding.MGF1(algorithm=hashes.SHA256()), algorithm=hashes.SHA256(), label=None)
+
+
+def kljucIzGesla(geslo):
+    return hashlib.sha256(geslo.encode("utf-8")).digest()
+
+
+def aesSifriraj(besedilo, geslo):
+    nonce = os.urandom(12)
+    sifrat = AESGCM(kljucIzGesla(geslo)).encrypt(nonce, besedilo.encode("utf-8"), None)
+    return base64.b64encode(nonce + sifrat).decode("ascii")
+
+
+def aesDesifriraj(zapis, geslo):
+    try:
+        podatki = base64.b64decode(zapis.strip())
+        rezultat = AESGCM(kljucIzGesla(geslo)).decrypt(podatki[:12], podatki[12:], None)
+        return rezultat.decode("utf-8")
+    except Exception:
+        return "Napaka: napačno geslo ali poškodovano besedilo."
+
+
+def chachaSifriraj(besedilo, geslo):
+    nonce = os.urandom(12)
+    sifrat = ChaCha20Poly1305(kljucIzGesla(geslo)).encrypt(nonce, besedilo.encode("utf-8"), None)
+    return base64.b64encode(nonce + sifrat).decode("ascii")
+
+
+def chachaDesifriraj(zapis, geslo):
+    try:
+        podatki = base64.b64decode(zapis.strip())
+        rezultat = ChaCha20Poly1305(kljucIzGesla(geslo)).decrypt(podatki[:12], podatki[12:], None)
+        return rezultat.decode("utf-8")
+    except Exception:
+        return "Napaka: napačno geslo ali poškodovano besedilo."
+
+
+def rsaSifriraj(besedilo):
+    bajti = besedilo.encode("utf-8")
+    if len(bajti) > 190:
+        return "Napaka: besedilo je predolgo za RSA (največ 190 znakov)."
+    sifrat = rsaZasebni.public_key().encrypt(bajti, oblikaRsa)
+    return base64.b64encode(sifrat).decode("ascii")
+
+
+def rsaDesifriraj(zapis):
+    try:
+        sifrat = base64.b64decode(zapis.strip())
+        return rsaZasebni.decrypt(sifrat, oblikaRsa).decode("utf-8")
+    except Exception:
+        return "Napaka: besedila ni mogoče dešifrirati."
+
+
+def podpisi(besedilo):
+    podpis = podpisZasebni.sign(besedilo.encode("utf-8"))
+    return base64.b64encode(podpis).decode("ascii")
+
+
+def preveriPodpis(besedilo, podpis):
+    try:
+        podpisZasebni.public_key().verify(base64.b64decode(podpis.strip()), besedilo.encode("utf-8"))
+        return "Podpis je veljaven: besedilo je nespremenjeno."
+    except Exception:
+        return "Podpis NI veljaven: besedilo ali podpis je spremenjen."
+
+
+def tlsSifriraj(besedilo):
+    zacasni = x25519.X25519PrivateKey.generate()
+    skupna = zacasni.exchange(tlsZasebni.public_key())
+    kljuc = hashlib.sha256(skupna).digest()
+    nonce = os.urandom(12)
+    sifrat = AESGCM(kljuc).encrypt(nonce, besedilo.encode("utf-8"), None)
+    javni = zacasni.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    return base64.b64encode(javni + nonce + sifrat).decode("ascii")
+
+
+def tlsDesifriraj(zapis):
+    try:
+        podatki = base64.b64decode(zapis.strip())
+        javni = x25519.X25519PublicKey.from_public_bytes(podatki[:32])
+        skupna = tlsZasebni.exchange(javni)
+        kljuc = hashlib.sha256(skupna).digest()
+        rezultat = AESGCM(kljuc).decrypt(podatki[32:44], podatki[44:], None)
+        return rezultat.decode("utf-8")
+    except Exception:
+        return "Napaka: besedila ni mogoče dešifrirati."
+
+
+def premakni(crka, pomik):
+    mesto = abeceda.find(crka)
+    if mesto == -1:
+        return crka
+    novoMesto = mesto + pomik
+    while novoMesto >= 26:
+        novoMesto = novoMesto - 26
+    while novoMesto < 0:
+        novoMesto = novoMesto + 26
+    return abeceda[novoMesto]
+
+
+def cezar(besedilo, pomik):
+    besedilo = besedilo.lower()
+    rezultat = ""
+    for crka in besedilo:
+        rezultat = rezultat + premakni(crka, pomik)
+    return rezultat
+
+
+def vigener(besedilo, kljuc, smer):
+    besedilo = besedilo.lower()
+    kljuc = kljuc.lower()
+    cistKljuc = ""
+    for crkaIzKljuca in kljuc:
+        if abeceda.find(crkaIzKljuca) != -1:
+            cistKljuc = cistKljuc + crkaIzKljuca
+    if len(cistKljuc) == 0:
+        return "Napaka: ključ mora imeti vsaj eno črko (a-z)."
+    rezultat = ""
+    mestoKljuca = 0
+    for crka in besedilo:
+        if abeceda.find(crka) == -1:
+            rezultat = rezultat + crka
+        else:
+            pomik = abeceda.find(cistKljuc[mestoKljuca]) * smer
+            rezultat = rezultat + premakni(crka, pomik)
+            mestoKljuca = mestoKljuca + 1
+            if mestoKljuca == len(cistKljuc):
+                mestoKljuca = 0
+    return rezultat
+
+
+def preberiPomik():
+    pomikBesedilo = document.getElementById("pomik").value
+    if pomikBesedilo.lstrip("-").isdigit():
+        return int(pomikBesedilo)
+    return None
+
+
+def pokaziRezultat(rezultat):
+    document.getElementById("izhod").value = rezultat
+
+
+def spremeniVrsto(dogodek):
+    vrsta = document.getElementById("vrsta").value
+    opis = document.getElementById("opis")
+
+    for polje in polja:
+        document.getElementById(polje).hidden = True
+    document.getElementById("gumbSifriraj").innerText = "Šifriraj"
+    document.getElementById("gumbDesifriraj").innerText = "Dešifriraj"
+
+    if vrsta == "aes":
+        opis.innerText = "AES je blokovna šifra. Besedilo šifrira v blokih po 128 bitov. Za šifriranje in dešifriranje uporabljaš isto geslo. Uporablja se v HTTPS, diskih, bazah podatkov in Wi-Fi."
+        document.getElementById("poljeGeslo").hidden = False
+    elif vrsta == "chacha":
+        opis.innerText = "ChaCha20 je tokovna šifra. Ustvari tok naključnih bajtov, ki ga združi z besedilom. Uporablja se v WireGuard VPN in na mobilnih napravah."
+        document.getElementById("poljeGeslo").hidden = False
+    elif vrsta == "rsa":
+        opis.innerText = "RSA ima par ključev: z javnim besedilo zašifriraš, z zasebnim ga dešifriraš. Uporablja se za izmenjavo ključev in zaščito kratkih sporočil."
+    elif vrsta == "ed25519":
+        opis.innerText = "To ni šifriranje, ampak digitalni podpis. Besedilo podpišeš z zasebnim ključem, z javnim pa preveriš, da ga nihče ni spremenil. Uporablja se v certifikatih in SSH."
+        document.getElementById("poljePodpis").hidden = False
+        document.getElementById("gumbSifriraj").innerText = "Podpiši"
+        document.getElementById("gumbDesifriraj").innerText = "Preveri podpis"
+    elif vrsta == "tls":
+        opis.innerText = "Hibridno: nesimetrična izmenjava ključev X25519 ustvari skupni ključ, besedilo pa nato hitro šifrira AES-GCM. To je poenostavljen prikaz zamisli iz TLS 1.3."
+    elif vrsta == "cezar":
+        opis.innerText = "Zgodovinska šifra: vsako črko premakne za isto število mest v abecedi. Zlomiti jo je mogoče v nekaj sekundah, zato je tu samo za primerjavo."
+        document.getElementById("poljePomik").hidden = False
+    elif vrsta == "vigener":
+        opis.innerText = "Zgodovinska šifra: pomik se pri vsaki črki spremeni glede na črko ključa. Tudi to šifro je mogoče zlomiti, zato je tu samo za primerjavo."
+        document.getElementById("poljeKljuc").hidden = False
+
+    pokaziRezultat("")
+
+
+def sifriraj(dogodek):
+    vrsta = document.getElementById("vrsta").value
+    besedilo = document.getElementById("vhod").value
+    geslo = document.getElementById("geslo").value
+
+    if vrsta == "aes":
+        pokaziRezultat(aesSifriraj(besedilo, geslo))
+    elif vrsta == "chacha":
+        pokaziRezultat(chachaSifriraj(besedilo, geslo))
+    elif vrsta == "rsa":
+        pokaziRezultat(rsaSifriraj(besedilo))
+    elif vrsta == "ed25519":
+        podpis = podpisi(besedilo)
+        document.getElementById("podpis").value = podpis
+        pokaziRezultat(podpis)
+    elif vrsta == "tls":
+        pokaziRezultat(tlsSifriraj(besedilo))
+    elif vrsta == "cezar":
+        pomik = preberiPomik()
+        if pomik == None:
+            pokaziRezultat("Napaka: pomik mora biti celo število.")
+        else:
+            pokaziRezultat(cezar(besedilo, pomik))
+    elif vrsta == "vigener":
+        kljuc = document.getElementById("kljuc").value
+        pokaziRezultat(vigener(besedilo, kljuc, 1))
+
+
+def desifriraj(dogodek):
+    vrsta = document.getElementById("vrsta").value
+    besedilo = document.getElementById("vhod").value
+    geslo = document.getElementById("geslo").value
+
+    if vrsta == "aes":
+        pokaziRezultat(aesDesifriraj(besedilo, geslo))
+    elif vrsta == "chacha":
+        pokaziRezultat(chachaDesifriraj(besedilo, geslo))
+    elif vrsta == "rsa":
+        pokaziRezultat(rsaDesifriraj(besedilo))
+    elif vrsta == "ed25519":
+        podpis = document.getElementById("podpis").value
+        pokaziRezultat(preveriPodpis(besedilo, podpis))
+    elif vrsta == "tls":
+        pokaziRezultat(tlsDesifriraj(besedilo))
+    elif vrsta == "cezar":
+        pomik = preberiPomik()
+        if pomik == None:
+            pokaziRezultat("Napaka: pomik mora biti celo število.")
+        else:
+            pokaziRezultat(cezar(besedilo, -pomik))
+    elif vrsta == "vigener":
+        kljuc = document.getElementById("kljuc").value
+        pokaziRezultat(vigener(besedilo, kljuc, -1))
+</script>
+
+</body>
+</html>
